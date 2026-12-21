@@ -191,6 +191,11 @@ struct GtkApi {
     cairo_restore: unsafe extern "C" fn(*mut c_void),
     cairo_scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     cairo_translate: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    cairo_set_source_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
+    cairo_new_sub_path: unsafe extern "C" fn(*mut c_void),
+    cairo_arc: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double, c_double),
+    cairo_close_path: unsafe extern "C" fn(*mut c_void),
+    cairo_fill: unsafe extern "C" fn(*mut c_void),
     cairo_destroy: unsafe extern "C" fn(*mut c_void),
 }
 
@@ -301,6 +306,11 @@ impl GtkApi {
                 cairo_restore: sym(cairo_lib, c"cairo_restore")?,
                 cairo_scale: sym(cairo_lib, c"cairo_scale")?,
                 cairo_translate: sym(cairo_lib, c"cairo_translate")?,
+                cairo_set_source_rgba: sym(cairo_lib, c"cairo_set_source_rgba")?,
+                cairo_new_sub_path: sym(cairo_lib, c"cairo_new_sub_path")?,
+                cairo_arc: sym(cairo_lib, c"cairo_arc")?,
+                cairo_close_path: sym(cairo_lib, c"cairo_close_path")?,
+                cairo_fill: sym(cairo_lib, c"cairo_fill")?,
                 cairo_destroy: sym(cairo_lib, c"cairo_destroy")?,
             })
         }
@@ -424,14 +434,24 @@ impl GtkApi {
             (self.gtk_style_context_set_parent)(btn_ctx, bar_ctx);
             (self.gtk_style_context_set_state)(btn_ctx, state);
 
-            // Check the GTK theme foreground color so light-only / dark-only themes (and hover
-            // rules with inverted text color) always keep legible contrast over the title bar.
-            let mut fg = GdkRGBA {
+            // Inspect the theme's NORMAL-state foreground to detect whether the host GTK theme
+            // honored our requested light/dark polarity (some minimal/custom themes ship only a
+            // light or only a dark stylesheet with no sibling theme).
+            let mut normal_fg = GdkRGBA {
                 red: 0.0,
                 green: 0.0,
                 blue: 0.0,
                 alpha: 1.0,
             };
+            (self.gtk_style_context_get_color)(btn_ctx, GTK_STATE_FLAG_NORMAL, &mut normal_fg);
+            let normal_lum =
+                0.2126 * normal_fg.red + 0.7152 * normal_fg.green + 0.0722 * normal_fg.blue;
+            let theme_mismatched =
+                (key.dark && normal_lum < 0.45) || (!key.dark && normal_lum > 0.55);
+
+            // Check the state's foreground color so light-only / dark-only themes (and hover
+            // rules with inverted text color) always keep legible contrast over the title bar.
+            let mut fg = normal_fg;
             (self.gtk_style_context_get_color)(btn_ctx, state, &mut fg);
             let lum = 0.2126 * fg.red + 0.7152 * fg.green + 0.0722 * fg.blue;
             let is_close_hot = css_class == c"close" && state != GTK_STATE_FLAG_NORMAL;
@@ -504,7 +524,9 @@ impl GtkApi {
             // In an integrated title bar the app owns the bar surface background, so NORMAL-state
             // caption buttons stay transparent (themes like UKUI hardcode opaque #ffffff / #393A3E
             // fills on `headerbar button.titlebutton`). Hover and pressed states render the real
-            // OS GTK theme pill & border.
+            // OS GTK theme pill & border when theme polarity matches; if the host desktop only has
+            // an opposite-polarity theme, paint a clean translucent pill so hover never flashes an
+            // opaque light box on dark mode (or vice versa).
             if state != GTK_STATE_FLAG_NORMAL {
                 (self.cairo_save)(cr);
                 (self.cairo_scale)(cr, f64::from(scale), f64::from(scale));
@@ -513,8 +535,19 @@ impl GtkApi {
                 let pad = 2.0;
                 let draw_w = (w_f - pad * 2.0).max(16.0);
                 let draw_h = (h_f - pad * 2.0).max(16.0);
-                (self.gtk_render_background)(btn_ctx, cr, pad, pad, draw_w, draw_h);
-                (self.gtk_render_frame)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+                if theme_mismatched && !is_close_hot {
+                    let is_active = (state & GTK_STATE_FLAG_ACTIVE) != 0;
+                    let (r, g, b, a) = match (key.dark, is_active) {
+                        (true, true) => (1.0, 1.0, 1.0, 0.16),
+                        (true, false) => (1.0, 1.0, 1.0, 0.10),
+                        (false, true) => (0.0, 0.0, 0.0, 0.14),
+                        (false, false) => (0.0, 0.0, 0.0, 0.08),
+                    };
+                    self.fill_rounded_rect(cr, pad, pad, draw_w, draw_h, 6.0, r, g, b, a);
+                } else {
+                    (self.gtk_render_background)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+                    (self.gtk_render_frame)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+                }
                 (self.cairo_restore)(cr);
             }
 
@@ -591,6 +624,35 @@ impl GtkApi {
             (self.gtk_widget_path_unref)(btn_path);
             (self.gtk_widget_path_unref)(bar_path);
             bitmap
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn fill_rounded_rect(
+        &self,
+        cr: *mut c_void,
+        x: c_double,
+        y: c_double,
+        w: c_double,
+        h: c_double,
+        radius: c_double,
+        r: c_double,
+        g: c_double,
+        b: c_double,
+        a: c_double,
+    ) {
+        let rad = radius.min(w / 2.0).min(h / 2.0);
+        let pi = std::f64::consts::PI;
+        // SAFETY: `cr` is a live Cairo context created in `render_one`.
+        unsafe {
+            (self.cairo_new_sub_path)(cr);
+            (self.cairo_arc)(cr, x + w - rad, y + rad, rad, -pi / 2.0, 0.0);
+            (self.cairo_arc)(cr, x + w - rad, y + h - rad, rad, 0.0, pi / 2.0);
+            (self.cairo_arc)(cr, x + rad, y + h - rad, rad, pi / 2.0, pi);
+            (self.cairo_arc)(cr, x + rad, y + rad, rad, pi, 1.5 * pi);
+            (self.cairo_close_path)(cr);
+            (self.cairo_set_source_rgba)(cr, r, g, b, a);
+            (self.cairo_fill)(cr);
         }
     }
 }

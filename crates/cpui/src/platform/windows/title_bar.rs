@@ -12,11 +12,11 @@ use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_WINDOW_CORNER_PREFERENCE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CLEARTYPE_QUALITY, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, DIB_RGB_COLORS, DeleteDC, DeleteObject, DrawTextW, FW_NORMAL, OUT_TT_PRECIS,
-    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
+    ANTIALIASED_QUALITY, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC,
+    CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+    DeleteObject, DrawTextW, FW_NORMAL, GetTextFaceW, OUT_TT_PRECIS, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{DT_CENTER, DT_SINGLELINE, DT_VCENTER};
 use winit::window::Window;
 
 use super::hwnd;
@@ -214,9 +214,9 @@ fn rasterize_segoe_glyph(glyph: u16, w: u32, h: u32, scale: f32) -> Option<Vec<u
         std::ptr::write_bytes(bits as *mut u8, 0, px_count * 4);
 
         let font_height = -((10.0 * scale).round().max(8.0) as i32);
-        let make_font = |name: &str| {
+        let select_verified_font = |name: &str| -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
             let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            CreateFontW(
+            let hfont = CreateFontW(
                 font_height,
                 0,
                 0,
@@ -228,19 +228,42 @@ fn rasterize_segoe_glyph(glyph: u16, w: u32, h: u32, scale: f32) -> Option<Vec<u
                 1,
                 OUT_TT_PRECIS as u32,
                 0,
-                CLEARTYPE_QUALITY as u32,
+                ANTIALIASED_QUALITY as u32,
                 0,
                 wide.as_ptr(),
-            )
+            );
+            if hfont.is_null() {
+                return None;
+            }
+            let prev = SelectObject(hdc, hfont);
+            // `CreateFontW` succeeds even when a font family is missing (e.g. `Segoe Fluent Icons`
+            // on Windows 10) and silently maps to Arial/MS Sans Serif, which would render tofu
+            // boxes for Private Use Area icon code points. Verify the actually mapped face name.
+            let mut face = [0u16; 64];
+            let len = GetTextFaceW(hdc, face.len() as i32, face.as_mut_ptr());
+            let resolved = if len > 0 {
+                let n = (len as usize).min(face.len());
+                let end = face[..n].iter().position(|&c| c == 0).unwrap_or(n);
+                String::from_utf16_lossy(&face[..end])
+            } else {
+                String::new()
+            };
+            if resolved.eq_ignore_ascii_case(name) {
+                Some((hfont, prev))
+            } else {
+                SelectObject(hdc, prev);
+                DeleteObject(hfont);
+                None
+            }
         };
-        let mut hfont = make_font("Segoe Fluent Icons");
-        if hfont.is_null() {
-            hfont = make_font("Segoe MDL2 Assets");
-        }
-        let old_font = if !hfont.is_null() {
-            SelectObject(hdc, hfont)
-        } else {
-            ptr::null_mut()
+
+        let Some((hfont, old_font)) = select_verified_font("Segoe Fluent Icons")
+            .or_else(|| select_verified_font("Segoe MDL2 Assets"))
+        else {
+            SelectObject(hdc, old_bm);
+            DeleteObject(hbm);
+            DeleteDC(hdc);
+            return None;
         };
 
         SetBkMode(hdc, TRANSPARENT as i32);
@@ -271,12 +294,8 @@ fn rasterize_segoe_glyph(glyph: u16, w: u32, h: u32, scale: f32) -> Option<Vec<u
             }
         }
 
-        if !old_font.is_null() {
-            SelectObject(hdc, old_font);
-        }
-        if !hfont.is_null() {
-            DeleteObject(hfont);
-        }
+        SelectObject(hdc, old_font);
+        DeleteObject(hfont);
         SelectObject(hdc, old_bm);
         DeleteObject(hbm);
         DeleteDC(hdc);
