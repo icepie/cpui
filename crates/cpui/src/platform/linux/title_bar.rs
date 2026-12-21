@@ -12,9 +12,9 @@ use super::xsettings;
 use crate::window::{TitleBarInsets, TitleBarLayout, parse_gtk_decoration_layout};
 
 const DEFAULT_LAYOUT: &str = ":minimize,maximize,close";
-const BUTTON_WIDTH: f32 = 36.0;
-const BAR_HEIGHT: f32 = 44.0;
-const MARGIN_X: f32 = 4.0;
+const BUTTON_WIDTH: f32 = 34.0;
+const BAR_HEIGHT: f32 = 48.0;
+const MARGIN_X: f32 = 6.0;
 
 fn read_gtk_ini_layout() -> Option<String> {
     let config_dir = std::env::var_os("XDG_CONFIG_HOME")

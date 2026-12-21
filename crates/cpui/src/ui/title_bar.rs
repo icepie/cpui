@@ -1,7 +1,6 @@
 //! Built-in platform window controls overlay for [`Options::integrated_title_bar`] on Windows and
 //! Linux. On macOS, `NSWindow` draws the native traffic lights so `title_bar_layout` is empty.
 
-use cpui_icons::IconName;
 use cpui_render::Color;
 
 use crate::layout::Place;
@@ -64,21 +63,13 @@ impl<'a> Ui<'a> {
 
     fn render_caption_button(&mut self, layout: &TitleBarLayout, kind: TitleBarButton) {
         let maximized = self.window_maximized();
-        let icon = match kind {
-            TitleBarButton::Minimize => IconName::Minus,
-            TitleBarButton::Maximize if maximized => IconName::Shrink,
-            TitleBarButton::Maximize => IconName::Expand,
-            TitleBarButton::Close => IconName::Close,
-        };
-
         let btn_w = layout.button_width;
         let btn_h = if layout.windows_style {
             layout.height
         } else {
-            (layout.height - 8.0).max(26.0)
+            (layout.height - 14.0).max(28.0)
         };
         let radius = if layout.windows_style { 0.0 } else { 6.0 };
-        let glyph_size = if layout.windows_style { 11.0 } else { 13.0 };
 
         let theme = self.ctx.theme;
         let dark = theme.is_dark();
@@ -90,6 +81,7 @@ impl<'a> Ui<'a> {
         };
         let normal_fg = theme.foreground;
         let close_hover_fg = Color::hex(0xFFFFFF);
+        let win_style = layout.windows_style;
 
         let slot_style = Style::row()
             .w(btn_w)
@@ -108,7 +100,7 @@ impl<'a> Ui<'a> {
                 } else {
                     normal_fg
                 };
-                ui.icon_leaf(icon, glyph_size, fg);
+                render_caption_glyph(ui, kind, maximized, win_style, fg);
             });
 
         // Register in `title_bar_widgets` so edge-resizing never intercepts corner clicks.
@@ -123,6 +115,49 @@ impl<'a> Ui<'a> {
                 TitleBarButton::Maximize => self.set_window_maximized(!maximized),
                 TitleBarButton::Close => self.request_close(),
             }
+        }
+    }
+}
+
+/// Paints crisp OS-native 1px geometric caption glyphs (`—`, `□` / `❐`, `×`) matching UKUI/GTK
+/// and Windows 11 window controls.
+fn render_caption_glyph(
+    ui: &mut Ui<'_>,
+    kind: TitleBarButton,
+    maximized: bool,
+    windows_style: bool,
+    fg: Color,
+) {
+    match kind {
+        TitleBarButton::Minimize => {
+            ui.canvas(14, 14).pointer_events_none().paint(|p| {
+                p.line((2.0, 7.0), (12.0, 7.0), 1.15, fg);
+            });
+        }
+        TitleBarButton::Maximize if !maximized => {
+            let corner = if windows_style { 0.5 } else { 2.0 };
+            ui.container(Style::row().w(10).h(10).rounded(corner).border(1, fg))
+                .children(|_| {});
+        }
+        TitleBarButton::Maximize => {
+            // Restore glyph (❐): front 8x8 square + back top/right edges offset by 2px.
+            ui.canvas(14, 14).pointer_events_none().paint(|p| {
+                let w = 1.1;
+                // Back square top & right edges
+                p.line((4.5, 2.5), (11.5, 2.5), w, fg);
+                p.line((11.5, 2.5), (11.5, 9.5), w, fg);
+                // Front square
+                p.line((2.5, 4.5), (9.5, 4.5), w, fg);
+                p.line((9.5, 4.5), (9.5, 11.5), w, fg);
+                p.line((9.5, 11.5), (2.5, 11.5), w, fg);
+                p.line((2.5, 11.5), (2.5, 4.5), w, fg);
+            });
+        }
+        TitleBarButton::Close => {
+            ui.canvas(14, 14).pointer_events_none().paint(|p| {
+                p.line((2.5, 2.5), (11.5, 11.5), 1.15, fg);
+                p.line((11.5, 2.5), (2.5, 11.5), 1.15, fg);
+            });
         }
     }
 }
