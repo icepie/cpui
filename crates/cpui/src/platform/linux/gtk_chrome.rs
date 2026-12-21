@@ -160,12 +160,15 @@ struct GtkApi {
     gtk_render_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
     gtk_render_icon: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_double, c_double),
     cairo_image_surface_create: unsafe extern "C" fn(c_int, c_int, c_int) -> *mut c_void,
-    cairo_surface_set_device_scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     cairo_surface_flush: unsafe extern "C" fn(*mut c_void),
     cairo_image_surface_get_data: unsafe extern "C" fn(*mut c_void) -> *const u8,
     cairo_image_surface_get_stride: unsafe extern "C" fn(*mut c_void) -> c_int,
     cairo_surface_destroy: unsafe extern "C" fn(*mut c_void),
     cairo_create: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    cairo_save: unsafe extern "C" fn(*mut c_void),
+    cairo_restore: unsafe extern "C" fn(*mut c_void),
+    cairo_scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
+    cairo_translate: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     cairo_destroy: unsafe extern "C" fn(*mut c_void),
 }
 
@@ -238,12 +241,15 @@ impl GtkApi {
                 gtk_render_frame: sym(gtk_lib, c"gtk_render_frame")?,
                 gtk_render_icon: sym(gtk_lib, c"gtk_render_icon")?,
                 cairo_image_surface_create: sym(cairo_lib, c"cairo_image_surface_create")?,
-                cairo_surface_set_device_scale: sym(cairo_lib, c"cairo_surface_set_device_scale")?,
                 cairo_surface_flush: sym(cairo_lib, c"cairo_surface_flush")?,
                 cairo_image_surface_get_data: sym(cairo_lib, c"cairo_image_surface_get_data")?,
                 cairo_image_surface_get_stride: sym(cairo_lib, c"cairo_image_surface_get_stride")?,
                 cairo_surface_destroy: sym(cairo_lib, c"cairo_surface_destroy")?,
                 cairo_create: sym(cairo_lib, c"cairo_create")?,
+                cairo_save: sym(cairo_lib, c"cairo_save")?,
+                cairo_restore: sym(cairo_lib, c"cairo_restore")?,
+                cairo_scale: sym(cairo_lib, c"cairo_scale")?,
+                cairo_translate: sym(cairo_lib, c"cairo_translate")?,
                 cairo_destroy: sym(cairo_lib, c"cairo_destroy")?,
             })
         }
@@ -356,12 +362,14 @@ impl GtkApi {
             (self.gtk_style_context_set_parent)(btn_ctx, bar_ctx);
             (self.gtk_style_context_set_state)(btn_ctx, state);
 
-            let scale_i = scale.ceil().clamp(1.0, 4.0) as c_int;
+            // Request exact physical pixels (16 logical px * scale) so fractional HiDPI (e.g.
+            // 1.25x, 1.5x) rasterizes symbolic SVGs at crisp native scale without 2x oversizing.
+            let icon_px = (16.0 * scale).round().clamp(12.0, 64.0) as c_int;
             let icon_info = (self.gtk_icon_theme_lookup_icon_for_scale)(
                 icon_theme,
                 icon_name.as_ptr(),
-                16,
-                scale_i,
+                icon_px,
+                1,
                 GTK_ICON_LOOKUP_USE_BUILTIN | GTK_ICON_LOOKUP_FORCE_SYMBOLIC,
             );
             let pixbuf = if !icon_info.is_null() {
@@ -383,8 +391,9 @@ impl GtkApi {
             let surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, px_w, px_h);
             let cr = (self.cairo_create)(surf);
 
-            // Paint background & border at logical scale.
-            (self.cairo_surface_set_device_scale)(surf, f64::from(scale), f64::from(scale));
+            // Paint GTK button background & frame in logical coordinates scaled to device pixels.
+            (self.cairo_save)(cr);
+            (self.cairo_scale)(cr, f64::from(scale), f64::from(scale));
             let w_f = f64::from(key.btn_w);
             let h_f = f64::from(key.btn_h);
             let pad = 2.0;
@@ -392,17 +401,33 @@ impl GtkApi {
             let draw_h = (h_f - pad * 2.0).max(16.0);
             (self.gtk_render_background)(btn_ctx, cr, pad, pad, draw_w, draw_h);
             (self.gtk_render_frame)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+            (self.cairo_restore)(cr);
 
-            // Paint the system icon pixbuf at device pixels so it stays pixel-sharp at any DPI.
+            // Paint the system icon pixbuf centered at exact device pixels (scaling down if a
+            // non-SVG bitmap icon theme returned a larger fixed size).
             let mut has_icon = false;
             if !pixbuf.is_null() {
                 let pb_w = (self.gdk_pixbuf_get_width)(pixbuf);
                 let pb_h = (self.gdk_pixbuf_get_height)(pixbuf);
                 if pb_w > 0 && pb_h > 0 {
-                    (self.cairo_surface_set_device_scale)(surf, 1.0, 1.0);
-                    let ix = f64::from(px_w - pb_w) / 2.0;
-                    let iy = f64::from(px_h - pb_h) / 2.0;
-                    (self.gtk_render_icon)(btn_ctx, cr, pixbuf, ix, iy);
+                    let target = f64::from(icon_px);
+                    let max_dim = f64::from(pb_w.max(pb_h));
+                    let icon_scale = if (max_dim - target).abs() > 1.0 {
+                        target / max_dim
+                    } else {
+                        1.0
+                    };
+                    let drawn_w = f64::from(pb_w) * icon_scale;
+                    let drawn_h = f64::from(pb_h) * icon_scale;
+                    let ix = ((f64::from(px_w) - drawn_w) / 2.0).round();
+                    let iy = ((f64::from(px_h) - drawn_h) / 2.0).round();
+                    (self.cairo_save)(cr);
+                    (self.cairo_translate)(cr, ix, iy);
+                    if (icon_scale - 1.0).abs() > f64::EPSILON {
+                        (self.cairo_scale)(cr, icon_scale, icon_scale);
+                    }
+                    (self.gtk_render_icon)(btn_ctx, cr, pixbuf, 0.0, 0.0);
+                    (self.cairo_restore)(cr);
                     has_icon = true;
                 }
                 (self.g_object_unref)(pixbuf);

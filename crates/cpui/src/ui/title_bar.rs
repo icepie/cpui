@@ -8,7 +8,7 @@
 
 use cpui_render::Color;
 
-use crate::layout::Place;
+use crate::layout::{Place, Side};
 use crate::platform;
 use crate::style::Style;
 use crate::ui::Kind;
@@ -32,14 +32,17 @@ impl<'a> Ui<'a> {
         }
         let dark = self.ctx.theme.is_dark();
         let sprites = platform::native_caption_sprites(dark, self.ctx.scale, &layout);
-        let (window_w, _) = self.renderer.logical_size();
         if !layout.left.is_empty() {
-            self.render_caption_group(&layout, sprites.as_ref(), &layout.left, 0.0, "left");
+            self.render_caption_group(&layout, sprites.as_ref(), &layout.left, Side::Left, "left");
         }
         if !layout.right.is_empty() {
-            let right_w = layout.right_width();
-            let x = (window_w - right_w).max(0.0);
-            self.render_caption_group(&layout, sprites.as_ref(), &layout.right, x, "right");
+            self.render_caption_group(
+                &layout,
+                sprites.as_ref(),
+                &layout.right,
+                Side::Right,
+                "right",
+            );
         }
     }
 
@@ -48,7 +51,7 @@ impl<'a> Ui<'a> {
         layout: &TitleBarLayout,
         sprites: Option<&NativeCaptionSprites>,
         buttons: &[TitleBarButton],
-        x: f32,
+        side: Side,
         side_key: &'static str,
     ) {
         let group_w = buttons.len() as f32 * layout.button_width + layout.margin_x * 2.0;
@@ -60,7 +63,10 @@ impl<'a> Ui<'a> {
             .pr(layout.margin_x)
             .items_center();
 
-        self.float_layer(Place::At(x, 0.0), style, false, |ui| {
+        // `Place::Edge` positions the group flush at y = 0 and the window's left/right edge
+        // without the floating-popup `FLOAT_GAP` clamp, preserving vertical alignment and
+        // Windows Fitts's Law corner-close hit targets.
+        self.float_layer(Place::Edge(side), style, false, |ui| {
             let group_id = ui.next_id(Kind::Container).with(side_key);
             ui.nested(group_id, |ui| {
                 for &btn in buttons {
