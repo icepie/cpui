@@ -9,11 +9,13 @@
 mod dbus;
 mod file_dialog;
 pub(crate) mod portal;
+mod title_bar;
 mod wayland;
 mod xim;
 pub(crate) mod xsettings;
 
 pub(crate) use file_dialog::show as show_file_dialog;
+pub(crate) use title_bar::{title_bar_insets, title_bar_layout};
 pub(crate) use wayland::Exported;
 
 use crate::platform::TextEvent;

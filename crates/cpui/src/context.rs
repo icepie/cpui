@@ -809,6 +809,8 @@ pub struct Context {
     pub(crate) insets: crate::style::Edges,
     /// Integrated title-bar safe-area insets.
     pub(crate) title_bar_insets: crate::window::TitleBarInsets,
+    /// Platform caption button layout rendered by CPUI for an integrated title bar (Windows/Linux).
+    pub(crate) title_bar_layout: crate::window::TitleBarLayout,
     pub(crate) toasts: Vec<crate::ui::toast::Entry>,
     pub(crate) toast_position: crate::ui::toast::ToastPosition,
     /// How far the app's own bars reach in from each edge; see [`Ui::set_toast_insets`].
@@ -1084,6 +1086,7 @@ impl Context {
             painted_with: None,
             insets: crate::style::Edges::default(),
             title_bar_insets: crate::window::TitleBarInsets::default(),
+            title_bar_layout: crate::window::TitleBarLayout::default(),
             toasts: Vec::new(),
             toast_position: Default::default(),
             toast_insets: crate::style::Edges::default(),
@@ -1599,6 +1602,7 @@ impl Context {
         self.tree.open(Style::column().w(w).h(h).padding(self.insets));
         self.elements.push(Content::Box);
         app.ui(&mut Ui::new(self, renderer));
+        Ui::new(self, renderer).integrated_title_bar_controls();
         Ui::new(self, renderer).toasts();
         Ui::new(self, renderer).touch_selection();
         Ui::new(self, renderer).text_menu();

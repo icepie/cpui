@@ -598,13 +598,52 @@ pub(crate) fn set_maximize_button(window: &Window, button: Option<Rect>) {
     windows::set_maximize_button(window, button);
 }
 
-/// Where the window buttons of an integrated title bar are (macOS); zero elsewhere.
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-pub(crate) fn title_bar_insets(window: &Window) -> crate::window::TitleBarInsets {
+/// Where the window buttons of an integrated title bar are (macOS, Windows, Linux); zero elsewhere.
+#[cfg_attr(
+    not(any(
+        target_os = "macos",
+        windows,
+        all(unix, not(any(target_vendor = "apple", target_os = "android")))
+    )),
+    allow(unused_variables)
+)]
+pub(crate) fn title_bar_insets(window: &Window, resizable: bool) -> crate::window::TitleBarInsets {
     #[cfg(target_os = "macos")]
-    return apple::title_bar_insets(window);
-    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = resizable;
+        return apple::title_bar_insets(window);
+    }
+    #[cfg(windows)]
+    return windows::title_bar_insets(window, resizable);
+    #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+    return linux::title_bar_insets(window, resizable);
+    #[cfg(not(any(
+        target_os = "macos",
+        windows,
+        all(unix, not(any(target_vendor = "apple", target_os = "android")))
+    )))]
     crate::window::TitleBarInsets::default()
+}
+
+/// The platform caption button layout rendered by CPUI for an integrated title bar on Windows and
+/// Linux; empty on macOS (where `NSWindow` draws the native traffic lights) and in full screen.
+#[cfg_attr(
+    not(any(
+        windows,
+        all(unix, not(any(target_vendor = "apple", target_os = "android")))
+    )),
+    allow(unused_variables)
+)]
+pub(crate) fn title_bar_layout(window: &Window, resizable: bool) -> crate::window::TitleBarLayout {
+    #[cfg(windows)]
+    return windows::title_bar_layout(window, resizable);
+    #[cfg(all(unix, not(any(target_vendor = "apple", target_os = "android"))))]
+    return linux::title_bar_layout(window, resizable);
+    #[cfg(not(any(
+        windows,
+        all(unix, not(any(target_vendor = "apple", target_os = "android")))
+    )))]
+    crate::window::TitleBarLayout::default()
 }
 
 /// Does what a double click on the title bar does: on macOS what System Settings choose (zoom,
