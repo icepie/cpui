@@ -10,7 +10,8 @@
 #![allow(unsafe_code)] // Runtime FFI into libgtk-3.so.0 and libcairo.so.2 via dlopen/dlsym.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, c_char, c_double, c_int, c_uint, c_void};
+use std::ffi::{CStr, CString, c_char, c_double, c_int, c_uint, c_void};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Mutex, OnceLock};
@@ -24,6 +25,15 @@ const GTK_STATE_FLAG_ACTIVE: c_uint = 1 << 0;
 const GTK_STATE_FLAG_PRELIGHT: c_uint = 1 << 1;
 const GTK_ICON_LOOKUP_USE_BUILTIN: c_int = 1 << 4;
 const GTK_ICON_LOOKUP_FORCE_SYMBOLIC: c_int = 1 << 7;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GdkRGBA {
+    red: c_double,
+    green: c_double,
+    blue: c_double,
+    alpha: c_double,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct CacheKey {
@@ -125,8 +135,10 @@ fn spawn_gtk_worker() -> Option<SyncSender<RenderReq>> {
 struct GtkApi {
     _gtk_lib: *mut c_void,
     _cairo_lib: *mut c_void,
+    base_theme: Option<String>,
     gtk_settings_get_default: unsafe extern "C" fn() -> *mut c_void,
     g_object_set_bool: unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *const c_void),
+    g_object_set_str: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_void),
     g_object_unref: unsafe extern "C" fn(*mut c_void),
     gtk_icon_theme_get_default: unsafe extern "C" fn() -> *mut c_void,
     gtk_icon_theme_lookup_icon_for_scale: unsafe extern "C" fn(
@@ -135,6 +147,15 @@ struct GtkApi {
         c_int,
         c_int,
         c_int,
+    ) -> *mut c_void,
+    gtk_icon_info_load_symbolic: unsafe extern "C" fn(
+        *mut c_void,
+        *const GdkRGBA,
+        *const GdkRGBA,
+        *const GdkRGBA,
+        *const GdkRGBA,
+        *mut c_int,
+        *mut *mut c_void,
     ) -> *mut c_void,
     gtk_icon_info_load_symbolic_for_context: unsafe extern "C" fn(
         *mut c_void,
@@ -156,6 +177,7 @@ struct GtkApi {
     gtk_style_context_set_path: unsafe extern "C" fn(*mut c_void, *mut c_void),
     gtk_style_context_set_parent: unsafe extern "C" fn(*mut c_void, *mut c_void),
     gtk_style_context_set_state: unsafe extern "C" fn(*mut c_void, c_uint),
+    gtk_style_context_get_color: unsafe extern "C" fn(*mut c_void, c_uint, *mut GdkRGBA),
     gtk_render_background: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
     gtk_render_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
     gtk_render_icon: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_double, c_double),
@@ -205,17 +227,45 @@ impl GtkApi {
             if gtk_init_check(ptr::null_mut(), ptr::null_mut()) == 0 {
                 return None;
             }
+            let gtk_settings_get_default: unsafe extern "C" fn() -> *mut c_void =
+                sym(gtk_lib, c"gtk_settings_get_default")?;
+            let g_object_get_str: unsafe extern "C" fn(
+                *mut c_void,
+                *const c_char,
+                *mut *mut c_char,
+                *const c_void,
+            ) = sym(gtk_lib, c"g_object_get")?;
+            let g_free: unsafe extern "C" fn(*mut c_void) = sym(gtk_lib, c"g_free")?;
+
+            let mut base_theme = None;
+            let settings = gtk_settings_get_default();
+            if !settings.is_null() {
+                let mut raw: *mut c_char = ptr::null_mut();
+                g_object_get_str(settings, c"gtk-theme-name".as_ptr(), &mut raw, ptr::null());
+                if !raw.is_null() {
+                    if let Ok(s) = CStr::from_ptr(raw).to_str()
+                        && !s.is_empty()
+                    {
+                        base_theme = Some(s.to_string());
+                    }
+                    g_free(raw.cast());
+                }
+            }
+
             Some(Self {
                 _gtk_lib: gtk_lib,
                 _cairo_lib: cairo_lib,
-                gtk_settings_get_default: sym(gtk_lib, c"gtk_settings_get_default")?,
+                base_theme,
+                gtk_settings_get_default,
                 g_object_set_bool: sym(gtk_lib, c"g_object_set")?,
+                g_object_set_str: sym(gtk_lib, c"g_object_set")?,
                 g_object_unref: sym(gtk_lib, c"g_object_unref")?,
                 gtk_icon_theme_get_default: sym(gtk_lib, c"gtk_icon_theme_get_default")?,
                 gtk_icon_theme_lookup_icon_for_scale: sym(
                     gtk_lib,
                     c"gtk_icon_theme_lookup_icon_for_scale",
                 )?,
+                gtk_icon_info_load_symbolic: sym(gtk_lib, c"gtk_icon_info_load_symbolic")?,
                 gtk_icon_info_load_symbolic_for_context: sym(
                     gtk_lib,
                     c"gtk_icon_info_load_symbolic_for_context",
@@ -237,6 +287,7 @@ impl GtkApi {
                 gtk_style_context_set_path: sym(gtk_lib, c"gtk_style_context_set_path")?,
                 gtk_style_context_set_parent: sym(gtk_lib, c"gtk_style_context_set_parent")?,
                 gtk_style_context_set_state: sym(gtk_lib, c"gtk_style_context_set_state")?,
+                gtk_style_context_get_color: sym(gtk_lib, c"gtk_style_context_get_color")?,
                 gtk_render_background: sym(gtk_lib, c"gtk_render_background")?,
                 gtk_render_frame: sym(gtk_lib, c"gtk_render_frame")?,
                 gtk_render_icon: sym(gtk_lib, c"gtk_render_icon")?,
@@ -260,6 +311,17 @@ impl GtkApi {
         unsafe {
             let settings = (self.gtk_settings_get_default)();
             if !settings.is_null() {
+                if let Some(base) = &self.base_theme {
+                    let target = sibling_gtk_theme(base, key.dark).unwrap_or_else(|| base.clone());
+                    if let Ok(c_theme) = CString::new(target) {
+                        (self.g_object_set_str)(
+                            settings,
+                            c"gtk-theme-name".as_ptr(),
+                            c_theme.as_ptr(),
+                            ptr::null(),
+                        );
+                    }
+                }
                 (self.g_object_set_bool)(
                     settings,
                     c"gtk-application-prefer-dark-theme".as_ptr(),
@@ -362,6 +424,42 @@ impl GtkApi {
             (self.gtk_style_context_set_parent)(btn_ctx, bar_ctx);
             (self.gtk_style_context_set_state)(btn_ctx, state);
 
+            // Check the GTK theme foreground color so light-only / dark-only themes (and hover
+            // rules with inverted text color) always keep legible contrast over the title bar.
+            let mut fg = GdkRGBA {
+                red: 0.0,
+                green: 0.0,
+                blue: 0.0,
+                alpha: 1.0,
+            };
+            (self.gtk_style_context_get_color)(btn_ctx, state, &mut fg);
+            let lum = 0.2126 * fg.red + 0.7152 * fg.green + 0.0722 * fg.blue;
+            let is_close_hot = css_class == c"close" && state != GTK_STATE_FLAG_NORMAL;
+            let override_fg = if is_close_hot {
+                (lum < 0.6).then_some(GdkRGBA {
+                    red: 1.0,
+                    green: 1.0,
+                    blue: 1.0,
+                    alpha: 1.0,
+                })
+            } else if key.dark && lum < 0.45 {
+                Some(GdkRGBA {
+                    red: 0.92,
+                    green: 0.93,
+                    blue: 0.96,
+                    alpha: 1.0,
+                })
+            } else if !key.dark && lum > 0.55 {
+                Some(GdkRGBA {
+                    red: 0.08,
+                    green: 0.08,
+                    blue: 0.10,
+                    alpha: 1.0,
+                })
+            } else {
+                None
+            };
+
             // Request exact physical pixels (16 logical px * scale) so fractional HiDPI (e.g.
             // 1.25x, 1.5x) rasterizes symbolic SVGs at crisp native scale without 2x oversizing.
             let icon_px = (16.0 * scale).round().clamp(12.0, 64.0) as c_int;
@@ -374,12 +472,24 @@ impl GtkApi {
             );
             let pixbuf = if !icon_info.is_null() {
                 let mut err: *mut c_void = ptr::null_mut();
-                let pb = (self.gtk_icon_info_load_symbolic_for_context)(
-                    icon_info,
-                    btn_ctx,
-                    ptr::null_mut(),
-                    &mut err,
-                );
+                let pb = if let Some(ref color) = override_fg {
+                    (self.gtk_icon_info_load_symbolic)(
+                        icon_info,
+                        color,
+                        ptr::null(),
+                        ptr::null(),
+                        ptr::null(),
+                        ptr::null_mut(),
+                        &mut err,
+                    )
+                } else {
+                    (self.gtk_icon_info_load_symbolic_for_context)(
+                        icon_info,
+                        btn_ctx,
+                        ptr::null_mut(),
+                        &mut err,
+                    )
+                };
                 (self.g_object_unref)(icon_info);
                 pb
             } else {
@@ -391,17 +501,22 @@ impl GtkApi {
             let surf = (self.cairo_image_surface_create)(CAIRO_FORMAT_ARGB32, px_w, px_h);
             let cr = (self.cairo_create)(surf);
 
-            // Paint GTK button background & frame in logical coordinates scaled to device pixels.
-            (self.cairo_save)(cr);
-            (self.cairo_scale)(cr, f64::from(scale), f64::from(scale));
-            let w_f = f64::from(key.btn_w);
-            let h_f = f64::from(key.btn_h);
-            let pad = 2.0;
-            let draw_w = (w_f - pad * 2.0).max(16.0);
-            let draw_h = (h_f - pad * 2.0).max(16.0);
-            (self.gtk_render_background)(btn_ctx, cr, pad, pad, draw_w, draw_h);
-            (self.gtk_render_frame)(btn_ctx, cr, pad, pad, draw_w, draw_h);
-            (self.cairo_restore)(cr);
+            // In an integrated title bar the app owns the bar surface background, so NORMAL-state
+            // caption buttons stay transparent (themes like UKUI hardcode opaque #ffffff / #393A3E
+            // fills on `headerbar button.titlebutton`). Hover and pressed states render the real
+            // OS GTK theme pill & border.
+            if state != GTK_STATE_FLAG_NORMAL {
+                (self.cairo_save)(cr);
+                (self.cairo_scale)(cr, f64::from(scale), f64::from(scale));
+                let w_f = f64::from(key.btn_w);
+                let h_f = f64::from(key.btn_h);
+                let pad = 2.0;
+                let draw_w = (w_f - pad * 2.0).max(16.0);
+                let draw_h = (h_f - pad * 2.0).max(16.0);
+                (self.gtk_render_background)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+                (self.gtk_render_frame)(btn_ctx, cr, pad, pad, draw_w, draw_h);
+                (self.cairo_restore)(cr);
+            }
 
             // Paint the system icon pixbuf centered at exact device pixels (scaling down if a
             // non-SVG bitmap icon theme returned a larger fixed size).
@@ -477,5 +592,101 @@ impl GtkApi {
             (self.gtk_widget_path_unref)(bar_path);
             bitmap
         }
+    }
+}
+
+/// Finds a sibling light/dark GTK3 theme when a desktop splits polarity into separate theme names
+/// (for example Kylin/UKUI's `ukui-white` and `ukui-black`, or `Breeze` and `Breeze-Dark`).
+fn sibling_gtk_theme(base: &str, dark: bool) -> Option<String> {
+    let candidates = sibling_theme_candidates(base, dark);
+    if candidates.is_empty() {
+        return None;
+    }
+    let mut dirs = Vec::with_capacity(5);
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        dirs.push(PathBuf::from(data_home).join("themes"));
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        let h = PathBuf::from(home);
+        dirs.push(h.join(".local/share/themes"));
+        dirs.push(h.join(".themes"));
+    }
+    dirs.push(PathBuf::from("/usr/local/share/themes"));
+    dirs.push(PathBuf::from("/usr/share/themes"));
+
+    for name in candidates {
+        if dirs
+            .iter()
+            .any(|d| d.join(&name).join("gtk-3.0/gtk.css").is_file())
+        {
+            return Some(name);
+        }
+    }
+    None
+}
+
+fn sibling_theme_candidates(base: &str, dark: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    if dark {
+        if let Some(stem) = base.strip_suffix("-white") {
+            out.push(format!("{stem}-black"));
+            out.push(format!("{stem}-dark"));
+        } else if let Some(stem) = base.strip_suffix("-White") {
+            out.push(format!("{stem}-Black"));
+            out.push(format!("{stem}-Dark"));
+        } else if let Some(stem) = base.strip_suffix("-light") {
+            out.push(format!("{stem}-dark"));
+            out.push(format!("{stem}-Dark"));
+        } else if let Some(stem) = base.strip_suffix("-Light") {
+            out.push(format!("{stem}-Dark"));
+            out.push(format!("{stem}-dark"));
+        } else if !base.ends_with("-dark")
+            && !base.ends_with("-Dark")
+            && !base.ends_with("-black")
+            && !base.ends_with("-Black")
+        {
+            out.push(format!("{base}-dark"));
+            out.push(format!("{base}-Dark"));
+        }
+    } else if let Some(stem) = base.strip_suffix("-black") {
+        out.push(format!("{stem}-white"));
+        out.push(format!("{stem}-light"));
+    } else if let Some(stem) = base.strip_suffix("-Black") {
+        out.push(format!("{stem}-White"));
+        out.push(format!("{stem}-Light"));
+    } else if let Some(stem) = base.strip_suffix("-dark") {
+        out.push(format!("{stem}-light"));
+        out.push(format!("{stem}-Light"));
+        out.push(stem.to_string());
+    } else if let Some(stem) = base.strip_suffix("-Dark") {
+        out.push(format!("{stem}-Light"));
+        out.push(format!("{stem}-light"));
+        out.push(stem.to_string());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sibling_theme_candidates;
+
+    #[test]
+    fn maps_ukui_and_standard_light_dark_theme_pairs() {
+        assert_eq!(
+            sibling_theme_candidates("ukui-white", true),
+            vec!["ukui-black", "ukui-dark"]
+        );
+        assert_eq!(
+            sibling_theme_candidates("ukui-black", false),
+            vec!["ukui-white", "ukui-light"]
+        );
+        assert_eq!(
+            sibling_theme_candidates("Breeze", true),
+            vec!["Breeze-dark", "Breeze-Dark"]
+        );
+        assert_eq!(
+            sibling_theme_candidates("Breeze-Dark", false),
+            vec!["Breeze-Light", "Breeze-light", "Breeze"]
+        );
     }
 }
