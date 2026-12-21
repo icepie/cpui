@@ -30,7 +30,9 @@ pub(crate) use frame_clock::FrameClock;
 pub(crate) use ime::place_composition;
 pub(crate) use rescale::follow as follow_suggested_place;
 pub(crate) use screens::{watch as watch_screens, work_area};
-pub(crate) use title_bar::{title_bar_insets, title_bar_layout};
+pub(crate) use title_bar::{
+    apply_rounded_corners, caption_sprites, title_bar_insets, title_bar_layout,
+};
 pub(crate) use touchpad::Touchpad;
 #[cfg(test)]
 pub(crate) use touchpad::Tracker;

@@ -393,7 +393,7 @@ impl View {
     }
 
     /// Whether the content extends into the title bar, which a window has only with decorations.
-    fn integrated(&self) -> bool {
+    pub(super) fn integrated(&self) -> bool {
         self.options.integrated_title_bar && self.decorations
     }
 

@@ -71,6 +71,35 @@ pub(crate) enum TitleBarButton {
     Close,
 }
 
+/// OS-rendered bitmaps for a single window control button across its three visual states.
+#[derive(Clone)]
+pub(crate) struct NativeButtonSprites {
+    pub(crate) normal: crate::Bitmap,
+    pub(crate) hover: crate::Bitmap,
+    pub(crate) active: crate::Bitmap,
+}
+
+/// Complete set of OS-rendered window control sprites (from GTK3 on Linux or Segoe Fluent/MDL2
+/// on Windows) for a specific `(dark, scale, size)` configuration.
+#[derive(Clone)]
+pub(crate) struct NativeCaptionSprites {
+    pub(crate) minimize: NativeButtonSprites,
+    pub(crate) maximize: NativeButtonSprites,
+    pub(crate) restore: NativeButtonSprites,
+    pub(crate) close: NativeButtonSprites,
+}
+
+impl NativeCaptionSprites {
+    pub(crate) fn for_button(&self, kind: TitleBarButton, maximized: bool) -> &NativeButtonSprites {
+        match kind {
+            TitleBarButton::Minimize => &self.minimize,
+            TitleBarButton::Maximize if maximized => &self.restore,
+            TitleBarButton::Maximize => &self.maximize,
+            TitleBarButton::Close => &self.close,
+        }
+    }
+}
+
 /// The OS-defined layout of window control buttons for an integrated title bar when CPUI renders
 /// the platform caption controls itself (Linux and Windows). Empty on macOS (where `NSWindow`
 /// owns the native traffic lights) and in full screen.
