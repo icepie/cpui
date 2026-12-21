@@ -26,9 +26,12 @@ impl<'a> Ui<'a> {
     /// Linux, keeping them above the app's title bar content and registering each button as a
     /// title-bar widget (and the maximize button for Windows 11 Snap Layouts).
     pub(crate) fn integrated_title_bar_controls(&mut self) {
-        let layout = self.ctx.title_bar_layout.clone();
+        let mut layout = self.ctx.title_bar_layout.clone();
         if layout.is_empty() {
             return;
+        }
+        if self.ctx.title_bar_bar_height > layout.height {
+            layout.height = self.ctx.title_bar_bar_height.min(64.0);
         }
         let dark = self.ctx.theme.is_dark();
         let sprites = platform::native_caption_sprites(dark, self.ctx.scale, &layout);

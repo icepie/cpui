@@ -589,6 +589,7 @@ pub struct Context {
     /// Widgets in a title bar, such as its window buttons, which keep the pointer over the edges
     /// that resize a window without decorations.
     pub(crate) title_bar_widgets: IdSet<Id>,
+    pub(crate) title_bar_bar_height: f32,
     /// The widget marked as the window's maximize button, this frame.
     pub(crate) maximize_button: Option<Id>,
     /// Scroll areas: the id of each state, its node, and whether it scrolls across. An area that
@@ -978,6 +979,7 @@ impl Context {
             last_tree_lines: Vec::new(),
             grabbers: Vec::new(),
             title_bar_widgets: IdSet::default(),
+            title_bar_bar_height: 0.0,
             maximize_button: None,
             scrollers: Vec::new(),
             followers: Vec::new(),
@@ -1569,6 +1571,7 @@ impl Context {
         self.tree_lines.clear();
         self.grabbers.clear();
         self.title_bar_widgets.clear();
+        self.title_bar_bar_height = 0.0;
         self.maximize_button = None;
         self.pinchers.clear();
         self.scrollers.clear();

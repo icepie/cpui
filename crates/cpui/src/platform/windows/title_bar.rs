@@ -39,6 +39,7 @@ const GLYPH_CLOSE: u16 = 0xE8BB;
 struct CacheKey {
     dark: bool,
     scale_pct: u32,
+    btn_h: u32,
 }
 
 static CACHE: OnceLock<Mutex<HashMap<CacheKey, Option<NativeCaptionSprites>>>> = OnceLock::new();
@@ -96,9 +97,11 @@ pub(crate) fn caption_sprites(
         return None;
     }
     let scale = scale.clamp(0.5, 4.0);
+    let btn_h = layout.height.round().max(CAPTION_HEIGHT) as u32;
     let key = CacheKey {
         dark,
         scale_pct: (scale * 100.0).round() as u32,
+        btn_h,
     };
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
@@ -106,7 +109,7 @@ pub(crate) fn caption_sprites(
     {
         return cached.clone();
     }
-    let rendered = render_win_sprites(dark, scale);
+    let rendered = render_win_sprites(dark, scale, btn_h as f32);
     if let Ok(mut guard) = cache.lock() {
         if guard.len() > 16 {
             guard.clear();
@@ -116,9 +119,9 @@ pub(crate) fn caption_sprites(
     rendered
 }
 
-fn render_win_sprites(dark: bool, scale: f32) -> Option<NativeCaptionSprites> {
+fn render_win_sprites(dark: bool, scale: f32, btn_h: f32) -> Option<NativeCaptionSprites> {
     let w = (CAPTION_BUTTON_WIDTH * scale).round().max(1.0) as u32;
-    let h = (CAPTION_HEIGHT * scale).round().max(1.0) as u32;
+    let h = (btn_h * scale).round().max(1.0) as u32;
     let fg_normal = if dark { [255, 255, 255] } else { [0, 0, 0] };
     let hover_bg = if dark {
         [255, 255, 255, 16]
