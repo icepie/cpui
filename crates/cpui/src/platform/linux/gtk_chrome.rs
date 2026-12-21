@@ -110,19 +110,17 @@ fn spawn_gtk_worker() -> Option<SyncSender<RenderReq>> {
     }
     let (tx, rx) = mpsc::sync_channel::<RenderReq>(8);
     let (ready_tx, ready_rx) = mpsc::sync_channel::<bool>(1);
-    let spawned = std::thread::Builder::new()
-        .name("cpui-gtk-chrome".into())
-        .spawn(move || {
-            let Some(api) = GtkApi::load() else {
-                let _ = ready_tx.send(false);
-                return;
-            };
-            let _ = ready_tx.send(true);
-            while let Ok(req) = rx.recv() {
-                let rendered = api.render_all(req.key, req.scale);
-                let _ = req.reply.send(rendered);
-            }
-        });
+    let spawned = std::thread::Builder::new().name("cpui-gtk-chrome".into()).spawn(move || {
+        let Some(api) = GtkApi::load() else {
+            let _ = ready_tx.send(false);
+            return;
+        };
+        let _ = ready_tx.send(true);
+        while let Ok(req) = rx.recv() {
+            let rendered = api.render_all(req.key, req.scale);
+            let _ = req.reply.send(rendered);
+        }
+    });
     if spawned.is_err() {
         return None;
     }
@@ -138,16 +136,12 @@ struct GtkApi {
     base_theme: Option<String>,
     gtk_settings_get_default: unsafe extern "C" fn() -> *mut c_void,
     g_object_set_bool: unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *const c_void),
-    g_object_set_str: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_void),
+    g_object_set_str:
+        unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, *const c_void),
     g_object_unref: unsafe extern "C" fn(*mut c_void),
     gtk_icon_theme_get_default: unsafe extern "C" fn() -> *mut c_void,
-    gtk_icon_theme_lookup_icon_for_scale: unsafe extern "C" fn(
-        *mut c_void,
-        *const c_char,
-        c_int,
-        c_int,
-        c_int,
-    ) -> *mut c_void,
+    gtk_icon_theme_lookup_icon_for_scale:
+        unsafe extern "C" fn(*mut c_void, *const c_char, c_int, c_int, c_int) -> *mut c_void,
     gtk_icon_info_load_symbolic: unsafe extern "C" fn(
         *mut c_void,
         *const GdkRGBA,
@@ -157,12 +151,8 @@ struct GtkApi {
         *mut c_int,
         *mut *mut c_void,
     ) -> *mut c_void,
-    gtk_icon_info_load_symbolic_for_context: unsafe extern "C" fn(
-        *mut c_void,
-        *mut c_void,
-        *mut c_int,
-        *mut *mut c_void,
-    ) -> *mut c_void,
+    gtk_icon_info_load_symbolic_for_context:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_int, *mut *mut c_void) -> *mut c_void,
     gdk_pixbuf_get_width: unsafe extern "C" fn(*mut c_void) -> c_int,
     gdk_pixbuf_get_height: unsafe extern "C" fn(*mut c_void) -> c_int,
     gtk_window_get_type: unsafe extern "C" fn() -> usize,
@@ -178,9 +168,12 @@ struct GtkApi {
     gtk_style_context_set_parent: unsafe extern "C" fn(*mut c_void, *mut c_void),
     gtk_style_context_set_state: unsafe extern "C" fn(*mut c_void, c_uint),
     gtk_style_context_get_color: unsafe extern "C" fn(*mut c_void, c_uint, *mut GdkRGBA),
-    gtk_render_background: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
-    gtk_render_frame: unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
-    gtk_render_icon: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_double, c_double),
+    gtk_render_background:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
+    gtk_render_frame:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, c_double, c_double, c_double, c_double),
+    gtk_render_icon:
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, c_double, c_double),
     cairo_image_surface_create: unsafe extern "C" fn(c_int, c_int, c_int) -> *mut c_void,
     cairo_surface_flush: unsafe extern "C" fn(*mut c_void),
     cairo_image_surface_get_data: unsafe extern "C" fn(*mut c_void) -> *const u8,
@@ -191,7 +184,8 @@ struct GtkApi {
     cairo_restore: unsafe extern "C" fn(*mut c_void),
     cairo_scale: unsafe extern "C" fn(*mut c_void, c_double, c_double),
     cairo_translate: unsafe extern "C" fn(*mut c_void, c_double, c_double),
-    cairo_set_source_rgba: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
+    cairo_set_source_rgba:
+        unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double),
     cairo_new_sub_path: unsafe extern "C" fn(*mut c_void),
     cairo_arc: unsafe extern "C" fn(*mut c_void, c_double, c_double, c_double, c_double, c_double),
     cairo_close_path: unsafe extern "C" fn(*mut c_void),
@@ -340,18 +334,10 @@ impl GtkApi {
                 );
             }
         }
-        let minimize = self.render_button_states(
-            key,
-            scale,
-            c"window-minimize-symbolic",
-            c"minimize",
-        )?;
-        let maximize = self.render_button_states(
-            key,
-            scale,
-            c"window-maximize-symbolic",
-            c"maximize",
-        )?;
+        let minimize =
+            self.render_button_states(key, scale, c"window-minimize-symbolic", c"minimize")?;
+        let maximize =
+            self.render_button_states(key, scale, c"window-maximize-symbolic", c"maximize")?;
         let restore = self
             .render_button_states(key, scale, c"window-restore-symbolic", c"maximize")
             .unwrap_or_else(|| maximize.clone());
@@ -407,8 +393,7 @@ impl GtkApi {
             let i0 = (self.gtk_widget_path_append_type)(bar_path, (self.gtk_window_get_type)());
             (self.gtk_widget_path_iter_add_class)(bar_path, i0, c"background".as_ptr());
             (self.gtk_widget_path_iter_add_class)(bar_path, i0, c"csd".as_ptr());
-            let i1 =
-                (self.gtk_widget_path_append_type)(bar_path, (self.gtk_header_bar_get_type)());
+            let i1 = (self.gtk_widget_path_append_type)(bar_path, (self.gtk_header_bar_get_type)());
             (self.gtk_widget_path_iter_set_object_name)(bar_path, i1, c"headerbar".as_ptr());
             (self.gtk_widget_path_iter_add_class)(bar_path, i1, c"titlebar".as_ptr());
 
@@ -420,8 +405,7 @@ impl GtkApi {
             let b0 = (self.gtk_widget_path_append_type)(btn_path, (self.gtk_window_get_type)());
             (self.gtk_widget_path_iter_add_class)(btn_path, b0, c"background".as_ptr());
             (self.gtk_widget_path_iter_add_class)(btn_path, b0, c"csd".as_ptr());
-            let b1 =
-                (self.gtk_widget_path_append_type)(btn_path, (self.gtk_header_bar_get_type)());
+            let b1 = (self.gtk_widget_path_append_type)(btn_path, (self.gtk_header_bar_get_type)());
             (self.gtk_widget_path_iter_set_object_name)(btn_path, b1, c"headerbar".as_ptr());
             (self.gtk_widget_path_iter_add_class)(btn_path, b1, c"titlebar".as_ptr());
             let b2 = (self.gtk_widget_path_append_type)(btn_path, (self.gtk_button_get_type)());
@@ -676,15 +660,9 @@ fn sibling_gtk_theme(base: &str, dark: bool) -> Option<String> {
     dirs.push(PathBuf::from("/usr/local/share/themes"));
     dirs.push(PathBuf::from("/usr/share/themes"));
 
-    for name in candidates {
-        if dirs
-            .iter()
-            .any(|d| d.join(&name).join("gtk-3.0/gtk.css").is_file())
-        {
-            return Some(name);
-        }
-    }
-    None
+    candidates
+        .into_iter()
+        .find(|name| dirs.iter().any(|d| d.join(name).join("gtk-3.0/gtk.css").is_file()))
 }
 
 fn sibling_theme_candidates(base: &str, dark: bool) -> Vec<String> {

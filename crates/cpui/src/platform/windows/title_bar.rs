@@ -170,19 +170,20 @@ fn composite_button(
 ) -> Option<Bitmap> {
     let pixels = (w as usize) * (h as usize);
     let mut out = vec![0u8; pixels * 4];
-    for i in 0..pixels {
-        let ga = glyph_alpha[i] as f32 / 255.0;
+    for (pixel, &alpha) in
+        out.as_chunks_mut::<4>().0.iter_mut().zip(glyph_alpha.iter().take(pixels))
+    {
+        let ga = alpha as f32 / 255.0;
         let ba = bg[3] as f32 / 255.0;
         let out_a = ga + ba * (1.0 - ga);
-        let d = i * 4;
         if out_a > 0.0 {
             let r = (fg[0] as f32 * ga + bg[0] as f32 * ba * (1.0 - ga)) / out_a;
             let g = (fg[1] as f32 * ga + bg[1] as f32 * ba * (1.0 - ga)) / out_a;
             let b = (fg[2] as f32 * ga + bg[2] as f32 * ba * (1.0 - ga)) / out_a;
-            out[d] = r.round().clamp(0.0, 255.0) as u8;
-            out[d + 1] = g.round().clamp(0.0, 255.0) as u8;
-            out[d + 2] = b.round().clamp(0.0, 255.0) as u8;
-            out[d + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            pixel[0] = r.round().clamp(0.0, 255.0) as u8;
+            pixel[1] = g.round().clamp(0.0, 255.0) as u8;
+            pixel[2] = b.round().clamp(0.0, 255.0) as u8;
+            pixel[3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
     Bitmap::from_rgba(w, h, out)
@@ -214,48 +215,49 @@ fn rasterize_segoe_glyph(glyph: u16, w: u32, h: u32, scale: f32) -> Option<Vec<u
         std::ptr::write_bytes(bits as *mut u8, 0, px_count * 4);
 
         let font_height = -((10.0 * scale).round().max(8.0) as i32);
-        let select_verified_font = |name: &str| -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
-            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            let hfont = CreateFontW(
-                font_height,
-                0,
-                0,
-                0,
-                FW_NORMAL as i32,
-                0,
-                0,
-                0,
-                1,
-                OUT_TT_PRECIS as u32,
-                0,
-                ANTIALIASED_QUALITY as u32,
-                0,
-                wide.as_ptr(),
-            );
-            if hfont.is_null() {
-                return None;
-            }
-            let prev = SelectObject(hdc, hfont);
-            // `CreateFontW` succeeds even when a font family is missing (e.g. `Segoe Fluent Icons`
-            // on Windows 10) and silently maps to Arial/MS Sans Serif, which would render tofu
-            // boxes for Private Use Area icon code points. Verify the actually mapped face name.
-            let mut face = [0u16; 64];
-            let len = GetTextFaceW(hdc, face.len() as i32, face.as_mut_ptr());
-            let resolved = if len > 0 {
-                let n = (len as usize).min(face.len());
-                let end = face[..n].iter().position(|&c| c == 0).unwrap_or(n);
-                String::from_utf16_lossy(&face[..end])
-            } else {
-                String::new()
+        let select_verified_font =
+            |name: &str| -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
+                let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+                let hfont = CreateFontW(
+                    font_height,
+                    0,
+                    0,
+                    0,
+                    FW_NORMAL as i32,
+                    0,
+                    0,
+                    0,
+                    1,
+                    OUT_TT_PRECIS as u32,
+                    0,
+                    ANTIALIASED_QUALITY as u32,
+                    0,
+                    wide.as_ptr(),
+                );
+                if hfont.is_null() {
+                    return None;
+                }
+                let prev = SelectObject(hdc, hfont);
+                // `CreateFontW` succeeds even when a font family is missing (e.g. `Segoe Fluent Icons`
+                // on Windows 10) and silently maps to Arial/MS Sans Serif, which would render tofu
+                // boxes for Private Use Area icon code points. Verify the actually mapped face name.
+                let mut face = [0u16; 64];
+                let len = GetTextFaceW(hdc, face.len() as i32, face.as_mut_ptr());
+                let resolved = if len > 0 {
+                    let n = (len as usize).min(face.len());
+                    let end = face[..n].iter().position(|&c| c == 0).unwrap_or(n);
+                    String::from_utf16_lossy(&face[..end])
+                } else {
+                    String::new()
+                };
+                if resolved.eq_ignore_ascii_case(name) {
+                    Some((hfont, prev))
+                } else {
+                    SelectObject(hdc, prev);
+                    DeleteObject(hfont);
+                    None
+                }
             };
-            if resolved.eq_ignore_ascii_case(name) {
-                Some((hfont, prev))
-            } else {
-                SelectObject(hdc, prev);
-                DeleteObject(hfont);
-                None
-            }
-        };
 
         let Some((hfont, old_font)) = select_verified_font("Segoe Fluent Icons")
             .or_else(|| select_verified_font("Segoe MDL2 Assets"))
@@ -286,9 +288,9 @@ fn rasterize_segoe_glyph(glyph: u16, w: u32, h: u32, scale: f32) -> Option<Vec<u
         let raw = std::slice::from_raw_parts(bits as *const u8, px_count * 4);
         let mut mask = vec![0u8; px_count];
         let mut any = false;
-        for i in 0..px_count {
-            let v = raw[i * 4].max(raw[i * 4 + 1]).max(raw[i * 4 + 2]);
-            mask[i] = v;
+        for (dst, bgra) in mask.iter_mut().zip(raw.as_chunks::<4>().0) {
+            let v = bgra[0].max(bgra[1]).max(bgra[2]);
+            *dst = v;
             if v > 0 {
                 any = true;
             }

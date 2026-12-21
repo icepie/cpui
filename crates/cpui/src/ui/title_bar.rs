@@ -92,11 +92,7 @@ impl<'a> Ui<'a> {
 
         let (_, resp) = if let Some(native) = sprites {
             let states = native.for_button(kind, maximized);
-            let slot_style = Style::row()
-                .w(btn_w)
-                .h(btn_h)
-                .items_center()
-                .justify_center();
+            let slot_style = Style::row().w(btn_w).h(btn_h).items_center().justify_center();
             self.container(slot_style).children_with_response(|ui| {
                 let is_active = ui.ctx.active == Some(ui.parent);
                 let is_hovered = ui.ctx.hovered() == Some(ui.parent);
@@ -122,12 +118,8 @@ impl<'a> Ui<'a> {
             let normal_fg = theme.foreground;
             let close_hover_fg = Color::hex(0xFFFFFF);
             let win_style = layout.windows_style;
-            let slot_style = Style::row()
-                .w(btn_w)
-                .h(btn_h)
-                .rounded(radius)
-                .items_center()
-                .justify_center();
+            let slot_style =
+                Style::row().w(btn_w).h(btn_h).rounded(radius).items_center().justify_center();
             self.container(slot_style)
                 .hover(move |s| s.bg(hover_bg))
                 .children_with_response(|ui| {

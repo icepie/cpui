@@ -159,7 +159,13 @@ impl TitleBarLayout {
 /// Parses a GTK decoration layout string such as `":minimize,maximize,close"` or
 /// `"close,minimize,maximize:"` into left and right button sequences, omitting `Maximize` when
 /// `resizable` is false.
-#[cfg_attr(not(any(test, all(unix, not(any(target_vendor = "apple", target_os = "android"))))), allow(dead_code))]
+#[cfg_attr(
+    not(any(
+        test,
+        all(unix, not(any(target_vendor = "apple", target_os = "android")))
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn parse_gtk_decoration_layout(
     raw: &str,
     resizable: bool,
@@ -197,13 +203,21 @@ mod title_bar_layout_tests {
         assert!(l.is_empty());
         assert_eq!(
             r,
-            vec![TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close]
+            vec![
+                TitleBarButton::Minimize,
+                TitleBarButton::Maximize,
+                TitleBarButton::Close
+            ]
         );
 
         let (l, r) = parse_gtk_decoration_layout("close,minimize,maximize:menu", true);
         assert_eq!(
             l,
-            vec![TitleBarButton::Close, TitleBarButton::Minimize, TitleBarButton::Maximize]
+            vec![
+                TitleBarButton::Close,
+                TitleBarButton::Minimize,
+                TitleBarButton::Maximize
+            ]
         );
         assert!(r.is_empty());
 
@@ -227,7 +241,10 @@ mod title_bar_layout_tests {
             windows_style: true,
         };
         assert_eq!(win.insets(), TitleBarInsets::new(0.0, 138.0, 32.0));
-        assert_eq!(win.scaled(2.0).insets(), TitleBarInsets::new(0.0, 69.0, 16.0));
+        assert_eq!(
+            win.scaled(2.0).insets(),
+            TitleBarInsets::new(0.0, 69.0, 16.0)
+        );
     }
 }
 

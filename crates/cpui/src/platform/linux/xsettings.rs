@@ -131,9 +131,9 @@ fn read(
     let resources = property(root, AtomEnum::RESOURCE_MANAGER.into());
     let daemon_parsed = daemon.as_deref().map_or_else(Xft::default, Xft::from_xsettings);
     let deco = daemon_parsed.decoration_layout.clone();
-    let res_parsed = resources
-        .as_deref()
-        .map_or_else(Xft::default, |bytes| Xft::from_resources(&String::from_utf8_lossy(bytes)));
+    let res_parsed = resources.as_deref().map_or_else(Xft::default, |bytes| {
+        Xft::from_resources(&String::from_utf8_lossy(bytes))
+    });
     (daemon_parsed.or(res_parsed).settings(), deco)
 }
 
